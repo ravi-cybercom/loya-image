@@ -78,6 +78,18 @@ jobs:
           craft @packages 2>&1 | Tee-Object C:\logs\2-packages.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Rebuild FFmpeg without the parts that may not be redistributed
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          $recipe = Get-ChildItem "$env:CRAFT_ROOT\etc\blueprints" -Recurse -Filter ffmpeg.py | Where-Object { $_.FullName -match 'libs.ffmpeg.ffmpeg\.py$' } | Select-Object -First 1
+          if (-not $recipe) { Write-Output '::error::FFmpeg recipe not found'; exit 1 }
+          (Get-Content $recipe -Raw).Replace('"--enable-nonfree",', '') | Set-Content $recipe -NoNewline
+          craft --no-cache libs/ffmpeg 2>&1 | Tee-Object C:\logs\2-packages-ffmpeg.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $license = & "$env:CRAFT_ROOT\bin\ffmpeg.exe" -L 2>&1 | Out-String
+          if ($license -match 'nonfree|unredistributable' -or $license -notmatch 'General Public License') { Write-Output "::error::FFmpeg licence: $license"; exit 1 }
+
       - name: Install the ImageMagick headers and libraries
         shell: pwsh
         run: choco install imagemagick.app -y --no-progress --package-parameters "InstallDevelopmentHeaders=true" 2>&1 | Tee-Object C:\logs\3-imagemagick.log
@@ -120,9 +132,63 @@ jobs:
           cmake --build C:\dk --target install 2>&1 | Tee-Object C:\logs\6-build.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Compile the separate plugins
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          Start-Transcript C:\logs\7-plugins.log | Out-Null
+          $failed = @()
+          # Commits are fixed, so that a release can be built again from the same source.
+          $plugins = @(
+            @('gmic',   'https://github.com/cgilles/digikam-gmic-qt.git',         '13eae3ed90690a385cf4b136ae6d670446f4d5a1', @('-DGMIC_QT_HOST=digikam', '-DENABLE_ASAN=OFF', '-DENABLE_FFTW3=ON', '-DENABLE_SYSTEM_GMIC=OFF', '-DENABLE_CURL=OFF', '-DBUILD_TESTING=OFF')),
+            @('flow',   'https://github.com/cathaysia/digikamflowplugin.git',     '8535b059134257776432d7d5c6ea77362b74394d', @('-DCMAKE_POLICY_VERSION_MINIMUM=3.5')),
+            @('mosaic', 'https://github.com/MightyMirko/ImageMosaicWall',         '3d36333773835d5a6837191185dadb2330689144', @('-DENABLE_DPLUGIN=ON'))
+          )
+          foreach ($p in $plugins) {
+            $src = "C:\p\$($p[0])"
+            git clone --quiet $p[1] $src
+            git -C $src checkout --quiet $p[2]
+            git -C $src submodule update --init --recursive
+            if ($p[0] -eq 'flow') { git -C "$src\extern\QtFlowLayout" checkout --quiet master }
+            $options = $p[3]
+            cmake -S $src -B "$src-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=C:/dk-install "-DCMAKE_PREFIX_PATH=C:/dk-install;$env:CRAFT_ROOT" -DBUILD_WITH_QT6=ON @options | Out-Host
+            if (-not $LASTEXITCODE) { cmake --build "$src-build" --target install | Out-Host }
+            if ($LASTEXITCODE) { $failed += $p[0] }
+          }
+          Stop-Transcript | Out-Null
+          if ($failed) { Write-Output "::error::Plugins that did not compile: $failed"; exit 1 }
+
       - name: Compare the plugins with the official 9.2.0
         shell: pwsh
         run: python project/loya-image/compare_plugins.py C:\dk-install | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Collect the application with every dependency
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          foreach ($app in 'digikam', 'showfoto') {
+            mt.exe -nologo -manifest "C:\dk-install\bin\$app.exe.manifest" "-outputresource:C:\dk-install\bin\$app.exe;#1"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Invoke-WebRequest https://files.kde.org/digikam/exiftool/exiftool.zip -OutFile "$env:RUNNER_TEMP\exiftool.zip"
+          Expand-Archive "$env:RUNNER_TEMP\exiftool.zip" "$env:RUNNER_TEMP\exiftool"
+          $magick = (Get-ChildItem 'C:\Program Files' -Directory -Filter 'ImageMagick*' | Select-Object -First 1).FullName
+          python -I project/loya-image/package_windows.py --install C:\dk-install --craft $env:CRAFT_ROOT --magick $magick --exiftool "$env:RUNNER_TEMP\exiftool" --bundle C:\bundle 2>&1 | Tee-Object C:\logs\8-package.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          $version = (Select-String C:\dk\core\app\utils\digikam_version.h -Pattern 'digikam_release_id\[\]\s*=\s*"([\d.]+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force C:\out | Out-Null
+          $file = "digiKam-$version-Qt6-Win64.exe"
+          Set-Location "$env:GITHUB_WORKSPACE\project\bundles\vcpkg\installer"
+          makensis "-DVERSION=$version" -DBUNDLEPATH=C:\bundle "-DOUTPUT=C:\out\$file" digikam.nsi 2>&1 | Tee-Object C:\logs\9-installer.log | Select-Object -Last 20
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash "C:\out\$file" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("C:\out\$file.sha256", "$hash  $file`n")
+          [IO.File]::WriteAllText('C:\out\release.yml', "version: $version`n")
 
       - name: Report
         if: always()
@@ -156,9 +222,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Keep the compiled files
+      - name: Keep the installer
         uses: actions/upload-artifact@v7
         with:
-          name: digikam-install-tree
-          path: C:\dk-install
-          retention-days: 3
+          name: installer
+          path: C:\out
+          retention-days: 14
