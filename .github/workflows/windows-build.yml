@@ -44,7 +44,8 @@ jobs:
           $old  = '("msvc2022", "cl"),' + "`n" + '            returnDefaultWithoutPrompt'
           if (-not $text.Contains($old)) { throw 'CraftBootstrap.py has changed: review the compiler selection.' }
           $text.Replace($old, $old.Replace('msvc2022', 'msvc2026')) | Set-Content $boot -NoNewline
-          python $boot --prefix $env:CRAFT_ROOT --use-defaults
+          New-Item -ItemType Directory -Force C:\logs | Out-Null
+          python $boot --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Tee-Object C:\logs\1-craft.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install the prebuilt libraries
@@ -68,12 +69,12 @@ jobs:
             'kde/frameworks/tier3/knotifications', 'kde/frameworks/tier3/knotifyconfig',
             'kde/frameworks/tier3/kservice', 'kde/frameworks/tier3/kxmlgui', 'kde/plasma/breeze'
           )
-          craft @packages
+          craft @packages 2>&1 | Tee-Object C:\logs\2-packages.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install the ImageMagick headers and libraries
         shell: pwsh
-        run: choco install imagemagick.app -y --no-progress --package-parameters "InstallDevelopmentHeaders=true"
+        run: choco install imagemagick.app -y --no-progress --package-parameters "InstallDevelopmentHeaders=true" 2>&1 | Tee-Object C:\logs\3-imagemagick.log
 
       - name: Compile the libraries that have no prebuilt package
         shell: pwsh
@@ -88,6 +89,7 @@ jobs:
             cmake --build "$src-build" --target install
             if ($LASTEXITCODE) { throw "Cannot build $Name" }
           }
+          Start-Transcript C:\logs\4-libraries.log | Out-Null
           # Same versions as project/bundles/3rdparty.
           Build-Library jasper https://github.com/jasper-software/jasper.git version-4.2.9 @('-DJAS_ENABLE_SHARED=ON', '-DJAS_ENABLE_LIBJPEG=ON', '-DJAS_ENABLE_LIBHEIF=OFF', '-DJAS_ENABLE_OPENGL=OFF', '-DJAS_LOCAL=OFF', '-DJAS_ENABLE_DOC=OFF', '-DJAS_ENABLE_LATEX=OFF', '-DJAS_ENABLE_PROGRAMS=OFF')
           Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
@@ -102,27 +104,40 @@ jobs:
             -DBUILD_TESTING=OFF -DENABLE_GUI_TRANSLATIONS=ON -DENABLE_DBUS=OFF -DENABLE_KIO=OFF -DENABLE_APPSTYLES=ON `
             -DENABLE_GEOLOCATION=ON -DENABLE_MEDIAPLAYER=ON -DENABLE_NLSEARCH_LLAMACPP=ON `
             -DENABLE_MARIADBSUPPORT=ON -DENABLE_INTERNALMARIADB=ON `
-            -DENABLE_KFILEMETADATASUPPORT=OFF -DENABLE_AKONADICONTACTSUPPORT=OFF -Wno-dev 2>&1 | Tee-Object C:\configure.log
+            -DENABLE_KFILEMETADATASUPPORT=OFF -DENABLE_AKONADICONTACTSUPPORT=OFF -Wno-dev 2>&1 | Tee-Object C:\logs\5-configure.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Compile digiKam
         shell: pwsh
         run: |
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          cmake --build C:\dk --target install 2>&1 | Tee-Object C:\build.log
+          cmake --build C:\dk --target install 2>&1 | Tee-Object C:\logs\6-build.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Compare the plugins with the official 9.2.0
         shell: pwsh
         run: python project/loya-image/compare_plugins.py C:\dk-install | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
 
-      - name: Show the first errors
-        if: failure()
+      - name: Report
+        if: always()
         shell: pwsh
         run: |
-          foreach ($log in 'C:\configure.log', 'C:\build.log') {
-            if (Test-Path $log) {
-              Select-String -Path $log -Pattern 'error', 'FAILED' | Select-Object -First 8 | ForEach-Object { "::error::$($_.Line)" }
+          # One annotation holds many lines, so that a failure can be read from the run page.
+          function Show-Lines($Kind, $Title, $Lines) {
+            $text = ($Lines -join "`n") -replace '\x1b\[[0-9;]*m', ''
+            if ($text.Length -gt 30000) { $text = $text.Substring($text.Length - 30000) }
+            $text = $text.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            "::${Kind} title=${Title}::${text}"
+          }
+          $configure = 'C:\logs\5-configure.log'
+          if (Test-Path $configure) {
+            Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *(YES|NO)\b|will be compiled without' | ForEach-Object Line)
+          }
+          if ('${{ job.status }}' -ne 'success') {
+            $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+            if ($last) {
+              Show-Lines error "$($last.Name) errors" (Select-String $last -Pattern 'error', 'FAILED:', 'fatal' | Select-Object -First 40 | ForEach-Object Line)
+              Show-Lines error "$($last.Name) end" (Get-Content $last -Tail 80)
             }
           }
 
@@ -131,9 +146,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: logs
-          path: |
-            C:\configure.log
-            C:\build.log
+          path: C:\logs
           if-no-files-found: ignore
           retention-days: 7
 
