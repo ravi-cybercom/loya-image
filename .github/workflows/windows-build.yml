@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Compile digiKam for Windows with the prebuilt KDE and Qt packages made by KDE Craft.
+# Started by hand only (Actions tab), because a build takes a long time.
+
+name: Windows build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CRAFT_ROOT: C:\CraftRoot
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 350
+
+    steps:
+      - name: Get the source
+        uses: actions/checkout@v7
+
+      - name: Install Craft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\craft" | Out-Null
+          $boot = "$env:RUNNER_TEMP\craft\CraftBootstrap.py"
+          Invoke-WebRequest https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py -OutFile $boot
+          # The prebuilt packages used here are made with Visual Studio 2026, which is not the default answer.
+          $text = Get-Content $boot -Raw
+          $old  = '("msvc2022", "cl"),' + "`n" + '            returnDefaultWithoutPrompt'
+          if (-not $text.Contains($old)) { throw 'CraftBootstrap.py has changed: review the compiler selection.' }
+          $text.Replace($old, $old.Replace('msvc2022', 'msvc2026')) | Set-Content $boot -NoNewline
+          python $boot --prefix $env:CRAFT_ROOT --use-defaults
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Install the prebuilt libraries
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          $packages = @(
+            'libs/qt6/qtbase', 'libs/qt6/qtsvg', 'libs/qt6/qtimageformats', 'libs/qt6/qtnetworkauth',
+            'libs/qt6/qtwebengine', 'libs/qt6/qtmultimedia', 'libs/qt6/qtscxml', 'libs/qt6/qtspeech',
+            'libs/qt6/qt5compat', 'libs/qt6/qttools', 'libs/qt6/qttranslations', 'libs/qt6/qtpositioning',
+            'libs/opencv/opencv', 'libs/exiv2', 'libs/lensfun', 'libs/ffmpeg', 'libs/x265', 'libs/libheif',
+            'libs/libjxl', 'libs/tiff', 'libs/libpng', 'libs/libjpeg-turbo', 'libs/expat', 'libs/lcms2',
+            'libs/libxslt', 'libs/libxml2', 'libs/openal-soft', 'libs/libass', 'libs/glib', 'libs/boost',
+            'libs/gettext', 'libs/pthreads', 'dev-utils/flexbison', 'dev-utils/nsis',
+            'kde/frameworks/extra-cmake-modules', 'kde/frameworks/tier1/breeze-icons',
+            'kde/frameworks/tier1/kcalendarcore', 'kde/frameworks/tier1/kconfig',
+            'kde/frameworks/tier1/kcoreaddons', 'kde/frameworks/tier1/ki18n',
+            'kde/frameworks/tier1/kimageformats', 'kde/frameworks/tier1/kwindowsystem',
+            'kde/frameworks/tier1/solid', 'kde/frameworks/tier1/sonnet', 'kde/frameworks/tier1/threadweaver',
+            'kde/frameworks/tier3/kiconthemes', 'kde/frameworks/tier3/kio',
+            'kde/frameworks/tier3/knotifications', 'kde/frameworks/tier3/knotifyconfig',
+            'kde/frameworks/tier3/kservice', 'kde/frameworks/tier3/kxmlgui', 'kde/plasma/breeze'
+          )
+          craft @packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Install the ImageMagick headers and libraries
+        shell: pwsh
+        run: choco install imagemagick.app -y --no-progress --package-parameters "InstallDevelopmentHeaders=true"
+
+      - name: Compile the libraries that have no prebuilt package
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          function Build-Library($Name, $Url, $Tag, [string[]] $Options) {
+            $src = "$env:RUNNER_TEMP\$Name"
+            git clone --quiet --depth 1 --branch $Tag $Url $src
+            if ($LASTEXITCODE) { throw "Cannot get $Name" }
+            cmake -S $src -B "$src-build" -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_INSTALL_PREFIX=$env:CRAFT_ROOT" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" @Options
+            if ($LASTEXITCODE) { throw "Cannot configure $Name" }
+            cmake --build "$src-build" --target install
+            if ($LASTEXITCODE) { throw "Cannot build $Name" }
+          }
+          # Same versions as project/bundles/3rdparty.
+          Build-Library jasper https://github.com/jasper-software/jasper.git version-4.2.9 @('-DJAS_ENABLE_SHARED=ON', '-DJAS_ENABLE_LIBJPEG=ON', '-DJAS_ENABLE_LIBHEIF=OFF', '-DJAS_ENABLE_OPENGL=OFF', '-DJAS_LOCAL=OFF', '-DJAS_ENABLE_DOC=OFF', '-DJAS_ENABLE_LATEX=OFF', '-DJAS_ENABLE_PROGRAMS=OFF')
+          Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
+          Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
+
+      - name: Configure digiKam
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          cmake -S $env:GITHUB_WORKSPACE -B C:\dk -G Ninja `
+            "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DCMAKE_INSTALL_PREFIX=C:/dk-install" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" `
+            -DBUILD_TESTING=OFF -DENABLE_GUI_TRANSLATIONS=ON -DENABLE_DBUS=OFF -DENABLE_KIO=OFF -DENABLE_APPSTYLES=ON `
+            -DENABLE_GEOLOCATION=ON -DENABLE_MEDIAPLAYER=ON -DENABLE_NLSEARCH_LLAMACPP=ON `
+            -DENABLE_MARIADBSUPPORT=ON -DENABLE_INTERNALMARIADB=ON `
+            -DENABLE_KFILEMETADATASUPPORT=OFF -DENABLE_AKONADICONTACTSUPPORT=OFF -Wno-dev 2>&1 | Tee-Object C:\configure.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Compile digiKam
+        shell: pwsh
+        run: |
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          cmake --build C:\dk --target install 2>&1 | Tee-Object C:\build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Compare the plugins with the official 9.2.0
+        shell: pwsh
+        run: python project/loya-image/compare_plugins.py C:\dk-install | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs
+          path: |
+            C:\configure.log
+            C:\build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep the compiled files
+        uses: actions/upload-artifact@v7
+        with:
+          name: digikam-install-tree
+          path: C:\dk-install
+          retention-days: 3

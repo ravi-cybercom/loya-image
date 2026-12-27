@@ -280,7 +280,7 @@ void OnlineVersionDlg::slotNewVersionAvailable(const QString& version)
                                qApp->applicationName(),
                                QLocale().toString(d->curBuildDt, QLocale::ShortFormat),
                                QLocale().toString(d->onlineDt, QLocale::ShortFormat),
-                               d->dwnloader->downloadUrl()));
+                               QString::fromLatin1(digikam_update_url)));
     }
     else
     {
@@ -295,7 +295,7 @@ void OnlineVersionDlg::slotNewVersionAvailable(const QString& version)
                                qApp->applicationName(),
                                d->curVersion,
                                version,
-                               d->dwnloader->downloadUrl()));
+                               QString::fromLatin1(digikam_update_url)));
     }
 }
 
@@ -322,7 +322,7 @@ void OnlineVersionDlg::slotNewVersionCheckError(const QString& error)
             d->label->setText(i18n("Your software is up-to-date.\n"
                                    "%1 stable version %2 is the most recent version available.",
                                    qApp->applicationName(),
-                                   QString::fromLatin1(digikam_version_short)));
+                                   d->curVersion));
         }
     }
     else
@@ -565,7 +565,9 @@ void OnlineVersionDlg::slotRunInstaller()
 
 #   ifdef Q_OS_WIN
 
-    started = QProcess::startDetached(path, QStringList());
+    // /S installs without questions and /UPDATE starts the application again at the end.
+
+    started = QProcess::startDetached(path, QStringList() << QLatin1String("/S") << QLatin1String("/UPDATE"));
 
 #   elif defined Q_OS_MACOS
 

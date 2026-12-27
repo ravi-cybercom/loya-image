@@ -39,6 +39,7 @@
 // Local includes
 
 #include "digikam_debug.h"
+#include "digikam_version.h"
 #include "onlineversionchecker.h"
 #include "actionthreadbase.h"
 #include "wstoolutils.h"
@@ -80,11 +81,11 @@ OnlineVersionDwnl::OnlineVersionDwnl(QObject* const parent,
 
     if (d->preRelease)
     {
-        d->downloadUrl = QLatin1String("https://files.kde.org/digikam/");
+        d->downloadUrl = QString::fromLatin1(digikam_update_url) + QLatin1String("download/prerelease/");
     }
     else
     {
-        d->downloadUrl = QLatin1String("https://download.kde.org/stable/digikam/");
+        d->downloadUrl = QString::fromLatin1(digikam_update_url) + QLatin1String("download/");
     }
 
     d->manager         = new QNetworkAccessManager(this);
@@ -172,10 +173,11 @@ void OnlineVersionDwnl::startDownload(const QString& version)
                             .arg(debug)
                             .arg(bundle);
 
-        d->currentUrl = d->downloadUrl + QString::fromLatin1("%1/").arg(version) + d->file + QLatin1String(".sha256");
+        d->currentUrl = d->downloadUrl + QString::fromLatin1("v%1/").arg(version) + d->file + QLatin1String(".sha256");
         url           = QUrl(d->currentUrl);
     }
 
+    d->checksums.clear();
     d->redirects = 0;
     download(url);
 }
@@ -192,8 +194,8 @@ void OnlineVersionDwnl::download(const QUrl& url)
     connect(d->reply, SIGNAL(downloadProgress(qint64,qint64)),
             this, SIGNAL(signalDownloadProgress(qint64,qint64)));
 
-    connect(d->reply, SIGNAL(sslErrors(QList<QSslError>)),
-            d->reply, SLOT(ignoreSslErrors()));
+    // NOTE: certificate errors are never ignored here, because the downloaded file is run
+    // with administrator rights and its checksum comes from the same server.
 }
 
 void OnlineVersionDwnl::slotDownloaded(QNetworkReply* reply)
@@ -228,6 +230,13 @@ void OnlineVersionDwnl::slotDownloaded(QNetworkReply* reply)
         (d->redirects < 10)
        )
     {
+        if (redirectUrl.scheme() != QLatin1String("https"))
+        {
+            Q_EMIT signalDownloadError(i18n("The update server redirected to an insecure address."));
+
+            return;
+        }
+
         download(redirectUrl);
 
         return;
@@ -235,7 +244,9 @@ void OnlineVersionDwnl::slotDownloaded(QNetworkReply* reply)
 
     // Check if checksum arrive in first
 
-    if (reply->url().url().endsWith(QLatin1String(".sha256")))
+    // NOTE: do not look at the reply url, as the server can redirect to an address without the file name.
+
+    if (d->checksums.isEmpty())
     {
         QByteArray data = reply->readAll();
 
@@ -308,7 +319,7 @@ void OnlineVersionDwnl::slotDownloaded(QNetworkReply* reply)
 
     loop->exec();
 
-    if (d->checksums != hash)
+    if (d->checksums.compare(hash, Qt::CaseInsensitive) != 0)
     {
         qCDebug(DIGIKAM_GENERAL_LOG) << "Checksums error";
 

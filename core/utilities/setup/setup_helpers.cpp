@@ -222,7 +222,7 @@ Setup::Page Setup::activePageIndex() const
 void Setup::onlineVersionCheck()
 {
     OnlineVersionDlg* const dlg = new OnlineVersionDlg(qApp->activeWindow(),
-                                                       QLatin1String(digikam_version_short),
+                                                       QLatin1String(digikam_release_id),
                                                        digiKamBuildDate(),
                                                        ApplicationSettings::instance()->getUpdateType(),
                                                        ApplicationSettings::instance()->getUpdateWithDebug());

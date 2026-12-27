@@ -12,12 +12,12 @@
  ; SPDX-FileCopyrightText: 2010-2026 by Gilles Caulier <caulier dot gilles at gmail dot com>
  ;
  ; Script arguments:
- ; VERSION    : the digiKam version                              [string].
+ ; VERSION    : the release ID, with exactly four numbers        [string].
  ; BUNDLEPATH : the path where whole digiKam bundle is installed [string].
  ; DEBUG_SYMB : the bundle includes binary debug symbols (.pdb)  [boolean].
  ; OUTPUT     : the output installer file name                   [string].
  ;
- ; Example: makensis -DVERSION=8.5.0 -DBUNDLEPATH=../bundle -DDEBUG_SYMB digikam.nsi
+ ; Example: makensis -DVERSION=9.2.0.1 -DBUNDLEPATH=../bundle -DDEBUG_SYMB digikam.nsi
  ;
  ; NSIS script reference can be found at this url:
  ; https://nsis.sourceforge.net/Docs/Chapter4.html
@@ -50,7 +50,8 @@
     ManifestDPIAware true
 
     !include "MUI2.nsh"
-    !define MY_PRODUCT "digiKam"
+    ; This distribution has its own product name, so that it can be installed beside the official digiKam.
+    !define MY_PRODUCT "Loya Image"
     !define PRODUCT_HOMEPAGE "https://www.digikam.org"
     !define SUPPORT_HOMEPAGE "https://www.digikam.org/support"
     !define ABOUT_HOMEPAGE "https://www.digikam.org/about"
@@ -63,21 +64,21 @@
 
     Name "${MY_PRODUCT} ${VERSION}"
     Icon "digikam-installer.ico"
-    BrandingText "digiKam Project (https://www.digikam.org)"
+    BrandingText "${MY_PRODUCT} - a modified build of digiKam (https://www.digikam.org)"
     UninstallIcon "digikam-uninstaller.ico"
     OutFile "${OUTFILE}"
 
     ; Add Installer Windows file properties
 
-    VIProductVersion ${VERSION}.0
+    VIProductVersion ${VERSION}
     VIAddVersionKey /LANG=0 "ProductName"     "${MY_PRODUCT}"
     VIAddVersionKey /LANG=0 "ProductVersion"  "${VERSION}"
     VIAddVersionKey /LANG=0 "Comments"        "Professional Photo Management with the Power of Open Source"
-    VIAddVersionKey /LANG=0 "CompanyName"     "digiKam.org"
+    VIAddVersionKey /LANG=0 "CompanyName"     "${MY_PRODUCT}"
     VIAddVersionKey /LANG=0 "InternalName"    "${MY_PRODUCT}"
     VIAddVersionKey /LANG=0 "LegalTrademarks" "https://www.digikam.org"
     VIAddVersionKey /LANG=0 "LegalCopyright"  "digiKam developers team"
-    VIAddVersionKey /LANG=0 "FileDescription" "digiKam Application Installer for Windows"
+    VIAddVersionKey /LANG=0 "FileDescription" "${MY_PRODUCT} Installer for Windows (based on digiKam)"
     VIAddVersionKey /LANG=0 "FileVersion"     "${VERSION}"
     VIAddVersionKey /LANG=0 "PrivateBuild"    "VCPKG Toolchain"
     VIAddVersionKey /LANG=0 "SpecialBuild"    "MSVC Compiler"
@@ -93,6 +94,7 @@
     InstallDirRegKey HKLM "Software\${MY_PRODUCT}" ""
 
     !include "LogicLib.nsh"
+    !include "FileFunc.nsh"
     !include "StrFunc.nsh"
     ${StrRep}
     ${StrStr}
@@ -145,6 +147,7 @@
 
     ;Start Menu Folder Page Configuration
 
+    !define MUI_STARTMENUPAGE_DEFAULTFOLDER "${MY_PRODUCT}"
     !define MUI_STARTMENUPAGE_REGISTRY_ROOT "HKLM"
     !define MUI_STARTMENUPAGE_REGISTRY_KEY "Software\${MY_PRODUCT}"
     !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "Start Menu Folder"
@@ -287,7 +290,7 @@
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "DisplayVersion" "${VERSION}"
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "HelpLink" "${SUPPORT_HOMEPAGE}"
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "InstallLocation" "$INSTDIR"
-        WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "Publisher" "The digiKam team"
+        WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "Publisher" "${MY_PRODUCT} (modified build of digiKam)"
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "Readme" '"$INSTDIR\releasenotes.html"'
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
         WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${MY_PRODUCT}" "URLInfoAbout" "${ABOUT_HOMEPAGE}"

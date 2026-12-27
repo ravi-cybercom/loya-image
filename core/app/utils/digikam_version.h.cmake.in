@@ -30,6 +30,8 @@ static const char digikam_version_short[]  = "@DIGIKAM_VERSION_SHORT@";
 static const char digikam_version[]        = "@DIGIKAM_VERSION_STRING@";
 static const char digikam_version_suffix[] = "@DIGIKAM_SUFFIX_VERSION@";
 static const char digikam_build_type[]     = "@CMAKE_BUILD_TYPE@";
+static const char digikam_release_id[]     = "@DIGIKAM_RELEASE_ID@";    ///< Version and build number of this distribution.
+static const char digikam_update_url[]     = "@DIGIKAM_UPDATE_URL@";    ///< Releases page used by the online updater.
 
 /**
  * Return the current digiKam version as string.

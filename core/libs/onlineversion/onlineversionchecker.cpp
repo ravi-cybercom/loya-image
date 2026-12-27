@@ -19,6 +19,7 @@
 #include <QLocale>
 #include <QSysInfo>
 #include <QTextStream>
+#include <QVersionNumber>
 #include <QNetworkAccessManager>
 
 // KDE includes
@@ -48,7 +49,7 @@ public:
     bool                   preRelease         = false;                                  ///< Flag to check pre-releases
     int                    redirects          = 0;                                      ///< Count of redirected url
 
-    QString                curVersion         = QLatin1String(digikam_version_short);   ///< Current application version string
+    QString                curVersion         = QLatin1String(digikam_release_id);      ///< Current application version string
     QString                preReleaseFileName;                                          ///< Pre-release file name get from remote server
 
     QDateTime              curBuildDt         = digiKamBuildDate();                     ///< Current application build date
@@ -120,11 +121,11 @@ void OnlineVersionChecker::checkForNewVersion()
 
     if (d->preRelease)
     {
-        rUrl = QUrl(QLatin1String("https://files.kde.org/digikam/FILES"));
+        rUrl = QUrl(QString::fromLatin1(digikam_update_url) + QLatin1String("download/prerelease/FILES"));
     }
     else
     {
-        rUrl = QUrl(QLatin1String("https://digikam.org/release.yml"));
+        rUrl = QUrl(QString::fromLatin1(digikam_update_url) + QLatin1String("latest/download/release.yml"));
     }
 
     d->redirects = 0;
@@ -139,8 +140,8 @@ void OnlineVersionChecker::download(const QUrl& url)
     QNetworkRequest request = WSToolUtils::createRequestWithUserAgent(url);
     d->reply = d->manager->get(request);
 
-    connect(d->reply, SIGNAL(sslErrors(QList<QSslError>)),
-            d->reply, SLOT(ignoreSslErrors()));
+    // NOTE: certificate errors are never ignored here. The result of this check
+    // decides which installer will be run on the computer.
 
     if (d->reply->error())
     {
@@ -180,6 +181,13 @@ void OnlineVersionChecker::slotDownloadFinished(QNetworkReply* reply)
         (d->redirects < 10)
        )
     {
+        if (redirectUrl.scheme() != QLatin1String("https"))
+        {
+            Q_EMIT signalNewVersionCheckError(i18n("The update server redirected to an insecure address."));
+
+            return;
+        }
+
         download(redirectUrl);
 
         return;
@@ -198,7 +206,7 @@ void OnlineVersionChecker::slotDownloadFinished(QNetworkReply* reply)
 
     if (d->preRelease)
     {
-        // NOTE: pre-release files list from files.kde.org is a simple text
+        // NOTE: pre-release files list is a simple text
         // file of remote directory contents where we will extract build date string.
 
         QString arch;
@@ -280,16 +288,23 @@ void OnlineVersionChecker::slotDownloadFinished(QNetworkReply* reply)
     }
     else
     {
-        // NOTE: stable files list from digikam.org is a Yaml config file where we will extract version string.
+        // NOTE: the release file published with each stable release is a Yaml config file where we will extract version string.
 
-        QString tag            = QLatin1String("version: ");
-        int start              = data.indexOf(tag) + tag.size();
-        QString rightVer       = data.mid(start);
-        int end                = rightVer.indexOf(QLatin1Char('\n'));
-        QString onlineVer      = rightVer.mid(0, end);
-        QStringList onlineVals = onlineVer.split(QLatin1Char('.'));
+        const QString tag   = QLatin1String("version: ");
+        const int start     = data.indexOf(tag);
+        QString onlineVer;
 
-        if (onlineVals.size() != 3)
+        if (start != -1)
+        {
+            onlineVer = data.mid(start + tag.size()).section(QLatin1Char('\n'), 0, 0).trimmed();
+        }
+
+        qsizetype suffix                = 0;
+        const QVersionNumber onlineVals = QVersionNumber::fromString(onlineVer, &suffix);
+
+        // The string is used later to build the download url: only accept plain numbers.
+
+        if ((onlineVals.segmentCount() < 3) || (suffix != onlineVer.size()))
         {
             qCWarning(DIGIKAM_GENERAL_LOG) << "Invalid format returned from the remote connection.";
 
@@ -298,14 +313,9 @@ void OnlineVersionChecker::slotDownloadFinished(QNetworkReply* reply)
             return;
         }
 
-        QStringList currVals = d->curVersion.split(QLatin1Char('.'));
-
         qCDebug(DIGIKAM_GENERAL_LOG) << "Online Version:" << onlineVer;
 
-        if (
-            digiKamMakeIntegerVersion(onlineVals[0].toInt(), onlineVals[1].toInt(), onlineVals[2].toInt()) >
-            digiKamMakeIntegerVersion(currVals[0].toInt(),   currVals[1].toInt(),   currVals[2].toInt())
-           )
+        if (onlineVals > QVersionNumber::fromString(d->curVersion))
         {
             Q_EMIT signalNewVersionAvailable(onlineVer);
         }

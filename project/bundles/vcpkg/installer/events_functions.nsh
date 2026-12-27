@@ -16,6 +16,61 @@
 !ifndef EVENTS_FUNCTIONS_INCLUDED
 !define EVENTS_FUNCTIONS_INCLUDED
 
+; Set to 1 when the installer was started by the online updater (/UPDATE argument).
+
+Var UpdateMode
+
+; The online updater starts this installer, then closes the application. Wait until the
+; application file is no longer in use, before the previous version is removed.
+
+Function WaitForApplicationExit
+
+    Push $0
+    Push $1
+
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/UPDATE" $1
+
+    ${IfNot} ${Errors}
+
+        StrCpy $UpdateMode 1
+        StrCpy $1 0
+
+        ${While} ${FileExists} "$InstDir\digikam.exe"
+
+            ClearErrors
+            FileOpen $0 "$InstDir\digikam.exe" a
+
+            ${IfNot} ${Errors}
+                FileClose $0
+                ${Break}
+            ${EndIf}
+
+            IntOp $1 $1 + 1
+
+            ${If} $1 > 120
+
+                ; Nothing has been changed yet: keep the installed version.
+
+                MessageBox MB_OK|MB_ICONSTOP|MB_TOPMOST|MB_SETFOREGROUND "${MY_PRODUCT} is still running, so the update was not installed.$\r$\n$\r$\nClose ${MY_PRODUCT} and start the update again."
+                SetErrorLevel 2
+                Quit
+
+            ${EndIf}
+
+            Sleep 1000
+
+        ${EndWhile}
+
+    ${EndIf}
+
+    ClearErrors
+    Pop $1
+    Pop $0
+
+FunctionEnd
+
 Function .onInit
 
     ;Do not permit to install 64 bits to 32 bits.
@@ -49,6 +104,8 @@ Function .onInit
     ${EndIf}
 
     Pop $0
+
+    Call WaitForApplicationExit
 
     Push $R0
     Push $R1
@@ -125,6 +182,16 @@ Function functionFinishRun
     ; Execute the file with non-elevated rights.
 
     Exec '"$WINDIR\explorer.exe" "$instdir\digikam.exe"'
+
+FunctionEnd
+
+; After an update started from the application, open the new version.
+
+Function .onInstSuccess
+
+    ${If} $UpdateMode == 1
+        Call functionFinishRun
+    ${EndIf}
 
 FunctionEnd
 

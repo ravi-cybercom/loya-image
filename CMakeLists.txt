@@ -55,6 +55,14 @@ set(DIGIKAM_PATCH_VERSION "0")
 # ""       : final release. Can be used in production.
 set(DIGIKAM_SUFFIX_VERSION "")
 
+# Build number of this distribution. Raise it for each release made from the same digiKam version.
+# The full release ID (for example 9.2.0.1) is what the online updater compares.
+set(DIGIKAM_BUILD_NUMBER "1" CACHE STRING "Build number of this distribution")
+
+# Place where this distribution publishes its installers.
+set(DIGIKAM_UPDATE_URL "https://github.com/ravi-cybercom/loya-image/releases/"
+    CACHE STRING "Releases page used by the online updater, with a trailing slash")
+
 # ==============================================================================
 # Set env. variables accordingly.
 
@@ -62,6 +70,8 @@ set(DIGIKAM_SUFFIX_VERSION "")
 set(DIGIKAM_VERSION_SHORT
     "${DIGIKAM_MAJOR_VERSION}.${DIGIKAM_MINOR_VERSION}.${DIGIKAM_PATCH_VERSION}"
 )
+
+set(DIGIKAM_RELEASE_ID "${DIGIKAM_VERSION_SHORT}.${DIGIKAM_BUILD_NUMBER}")
 
 set(DIGIKAM_VERSION_STRING
     "${DIGIKAM_VERSION_SHORT}${DIGIKAM_SUFFIX_VERSION}"
