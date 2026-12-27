@@ -6,11 +6,14 @@ Usage: compare_plugins.py <directory of the build> [--strict]
 
 Plugins are compared by file name, because the build tree and the installed
 application use different directories. With --strict, the exit code is 1 when
-a digiKam plugin is missing.
+a digiKam plugin is missing. Video was removed on purpose, so its plugins are
+not expected.
 """
 
 import sys
 from pathlib import Path
+
+VIDEO = ("Generic_VideoSlideShow_Plugin.dll", "multimedia/")
 
 
 def main():
@@ -20,7 +23,7 @@ def main():
         sys.exit(__doc__)
 
     listing = Path(__file__).with_name("plugins-9.2.0.txt").read_text(encoding="utf-8").split("\n")
-    expected = [line.strip() for line in listing if line.strip()]
+    expected = [line.strip() for line in listing if line.strip() and not any(v in line for v in VIDEO)]
     built = {p.name.lower() for p in Path(args[0]).rglob("*.dll")}
 
     if not built:

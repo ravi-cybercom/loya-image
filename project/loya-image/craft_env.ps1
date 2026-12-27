@@ -10,6 +10,9 @@ $env:CRAFT_PYTHON = "$env:CRAFT_ROOT\etc\virtualenv\craft\Scripts\python.exe"
 
 if (-not (Test-Path $env:CRAFT_PYTHON)) { throw "Craft is not installed in $env:CRAFT_ROOT" }
 
+# These compilers of the GitHub runner bring headers and libraries that do not work with Visual Studio.
+$env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch '^C:\\(mingw64|Strawberry)\\' }) -join ';'
+
 $ErrorActionPreference = 'Continue'
 $craftVariables = & $env:CRAFT_PYTHON "$env:CraftRoot\bin\CraftSetupHelper.py" --setup --format=json
 

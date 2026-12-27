@@ -13,7 +13,12 @@ add_subdirectory(mediaserver)
 add_subdirectory(mjpegstream)
 add_subdirectory(wallpaper)
 add_subdirectory(ocrtextconverter)
-add_subdirectory(videoslideshow)
+
+if(ENABLE_MEDIAPLAYER)
+
+    add_subdirectory(videoslideshow)
+
+endif()
 
 if(LibXml2_FOUND AND LibXslt_FOUND)
 

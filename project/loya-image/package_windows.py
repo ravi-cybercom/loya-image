@@ -24,8 +24,8 @@ VCPKG = SOURCE / "project/bundles/vcpkg"
 # ImageMagick formats that digiKam reads with its own code (same list as 04-build-installer.sh).
 OWN_CODERS = "dng exr gif hdr heic jp2 jpeg jxl ora pcx pdf png psd raw svg tga tiff video wbmp webp xcf".split()
 
-# Qt plugins that a photo manager never loads.
-SKIPPED_PLUGINS = {"designer", "qmllint", "qmlls", "qmltooling", "kf6", "ktexteditor", "purpose"}
+# Qt plugins that are never loaded here. This application has no video, so multimedia is one of them.
+SKIPPED_PLUGINS = {"designer", "qmllint", "qmlls", "qmltooling", "kf6", "ktexteditor", "purpose", "multimedia"}
 
 DATA = {
     "digikam": True, "showfoto": True, "kxmlgui5": True, "locale": True, "lensfun": True, "icons": True,
@@ -76,7 +76,7 @@ def main():
     # Programs
 
     for exe, required in (("digikam.exe", True), ("showfoto.exe", True), ("QtWebEngineProcess.exe", True),
-                          ("kbuildsycoca6.exe", True), ("ffmpeg.exe", True), ("snoretoast.exe", True)):
+                          ("kbuildsycoca6.exe", True), ("snoretoast.exe", True)):
         need([f"bin/{exe}", f"lib/qt6/libexec/{exe}", f"libexec/{exe}"], exe, trees, required)
 
     # Data. Both trees are merged, because translations come from digiKam and from the KDE libraries.
@@ -174,6 +174,11 @@ def main():
                 copy(src, bundle / src.name)
                 present.add(name)
                 queue.append(bundle / src.name)
+
+    # The FFmpeg that KDE prebuilds contains parts that may not be redistributed.
+
+    errors += [f"FFmpeg must not be in the package: {p.name}" for pattern in ("avcodec*", "avformat*", "ffmpeg*")
+               for p in bundle.rglob(pattern) if p.suffix.lower() in (".dll", ".exe")]
 
     # Libraries that are loaded by name while running, so no file mentions them
 

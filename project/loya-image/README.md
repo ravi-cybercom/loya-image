@@ -26,3 +26,9 @@ Raise `DIGIKAM_BUILD_NUMBER` in `CMakeLists.txt` for each release. The updater o
 ## Licence
 
 digiKam is distributed under the GNU General Public License, version 2 or later. See `COPYING` and `LICENSES`. The copyright notices of the digiKam authors stay in each file.
+
+## No video
+
+This build is for photos only. It is compiled with `-DENABLE_MEDIAPLAYER=OFF`: no video player, no video
+thumbnails, no video slide show plugin, and no music in the Presentation tool. FFmpeg is not included.
+Video files in an album stay where they are and are listed with a plain icon.

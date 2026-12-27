@@ -75,11 +75,11 @@ jobs:
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           $packages = @(
             'libs/qt6/qtbase', 'libs/qt6/qtsvg', 'libs/qt6/qtimageformats', 'libs/qt6/qtnetworkauth',
-            'libs/qt6/qtwebengine', 'libs/qt6/qtmultimedia', 'libs/qt6/qtscxml', 'libs/qt6/qtspeech',
+            'libs/qt6/qtwebengine', 'libs/qt6/qtscxml', 'libs/qt6/qtspeech',
             'libs/qt6/qt5compat', 'libs/qt6/qttools', 'libs/qt6/qttranslations', 'libs/qt6/qtpositioning',
-            'libs/opencv/opencv', 'libs/exiv2', 'libs/lensfun', 'libs/ffmpeg', 'libs/x265', 'libs/libheif',
+            'libs/opencv/opencv', 'libs/exiv2', 'libs/lensfun', 'libs/x265', 'libs/libheif',
             'libs/libjxl', 'libs/tiff', 'libs/libpng', 'libs/libjpeg-turbo', 'libs/expat', 'libs/lcms2',
-            'libs/libxslt', 'libs/libxml2', 'libs/openal-soft', 'libs/libass', 'libs/glib', 'libs/boost',
+            'libs/libxslt', 'libs/libxml2', 'libs/openal-soft', 'libs/glib', 'libs/boost',
             'libs/gettext', 'libs/pthreads', 'libs/libfftw', 'libs/webp', 'libs/openssl', 'libs/icu', 'dev-utils/flexbison', 'dev-utils/nsis',
             'kde/frameworks/extra-cmake-modules', 'kde/frameworks/tier1/breeze-icons',
             'kde/frameworks/tier1/kcalendarcore', 'kde/frameworks/tier1/kconfig',
@@ -92,25 +92,6 @@ jobs:
           )
           craft @packages 2>&1 | Tee-Object C:\logs\2-packages.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      # A failure here does not stop the compilation, so that one run reports as much as possible.
-      # The installer is not built in that case.
-      - name: Rebuild FFmpeg without the parts that may not be redistributed
-        id: ffmpeg
-        continue-on-error: true
-        timeout-minutes: 60
-        shell: pwsh
-        run: |
-          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
-          $recipe = Get-ChildItem "$env:CRAFT_ROOT\etc\blueprints" -Recurse -Filter ffmpeg.py | Where-Object { $_.FullName -match 'libs.ffmpeg.ffmpeg\.py$' } | Select-Object -First 1
-          if (-not $recipe) { Write-Output '::error::FFmpeg recipe not found'; exit 1 }
-          (Get-Content $recipe -Raw).Replace('"--enable-nonfree",', '') | Set-Content $recipe -NoNewline
-          craft --install-deps libs/ffmpeg 2>&1 | Tee-Object C:\logs\2-packages-ffmpeg.log
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          craft --no-cache -i libs/ffmpeg 2>&1 | Tee-Object -Append C:\logs\2-packages-ffmpeg.log
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $license = & "$env:CRAFT_ROOT\bin\ffmpeg.exe" -L 2>&1 | Out-String
-          if ($license -match 'nonfree|unredistributable' -or $license -notmatch 'General Public License') { Write-Output "::error::FFmpeg licence: $($license -replace '\s+', ' ')"; exit 1 }
 
       - name: Install the ImageMagick headers and libraries
         shell: pwsh
@@ -133,7 +114,7 @@ jobs:
           # Same versions as project/bundles/3rdparty.
           Build-Library jasper https://github.com/jasper-software/jasper.git version-4.2.9 @('-DJAS_ENABLE_SHARED=ON', '-DJAS_ENABLE_LIBJPEG=ON', '-DJAS_ENABLE_LIBHEIF=OFF', '-DJAS_ENABLE_OPENGL=OFF', '-DJAS_LOCAL=OFF', '-DJAS_ENABLE_DOC=OFF', '-DJAS_ENABLE_LATEX=OFF', '-DJAS_ENABLE_PROGRAMS=OFF')
           Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
-          Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
+          Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DCMAKE_Fortran_COMPILER=NOTFOUND', '-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
 
       - name: Get the compiler cache of earlier runs
         uses: actions/cache/restore@v6
@@ -154,7 +135,7 @@ jobs:
             -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DCMAKE_INSTALL_PREFIX=C:/dk-install" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" `
             -DBUILD_TESTING=OFF -DENABLE_GUI_TRANSLATIONS=ON -DENABLE_DBUS=OFF -DENABLE_KIO=OFF -DENABLE_APPSTYLES=ON `
-            -DENABLE_GEOLOCATION=ON -DENABLE_MEDIAPLAYER=ON -DENABLE_NLSEARCH_LLAMACPP=ON `
+            -DENABLE_GEOLOCATION=ON -DENABLE_MEDIAPLAYER=OFF -DENABLE_NLSEARCH_LLAMACPP=ON `
             -DENABLE_MARIADBSUPPORT=ON -DENABLE_INTERNALMARIADB=ON `
             -DENABLE_KFILEMETADATASUPPORT=OFF -DENABLE_AKONADICONTACTSUPPORT=OFF -Wno-dev 2>&1 | Tee-Object C:\logs\5-configure.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -212,7 +193,6 @@ jobs:
       - name: Collect the application with every dependency
         shell: pwsh
         run: |
-          if ('${{ steps.ffmpeg.outcome }}' -ne 'success') { '::error::FFmpeg was not rebuilt, so the application cannot be distributed'; exit 1 }
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           foreach ($app in 'digikam', 'showfoto') {
             mt.exe -nologo -manifest "C:\dk-install\bin\$app.exe.manifest" "-outputresource:C:\dk-install\bin\$app.exe;#1"
@@ -258,9 +238,6 @@ jobs:
           }
           foreach ($name in '7-plugins', '8-package') {
             if (Test-Path "C:\logs\$name.log") { Show-Lines notice $name (Get-Content "C:\logs\$name.log" -Tail 25) 1 }
-          }
-          if ('${{ steps.ffmpeg.outcome }}' -eq 'failure') {
-            Show-Lines warning 'FFmpeg end' (Get-Content C:\logs\2-packages-ffmpeg.log -Tail 60) 2
           }
           if ('${{ job.status }}' -ne 'success') {
             $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1

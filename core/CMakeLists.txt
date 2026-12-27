@@ -123,7 +123,15 @@ include(RulesLibOpenGL)
 
 # -- Media player dependencies checks and adjustments -------------------------
 
-include(RulesFFmpeg)
+
+# FFmpeg is only used to play videos and to make their thumbnails.
+
+if(ENABLE_MEDIAPLAYER)
+
+    include(RulesFFmpeg)
+
+endif()
+
 include(RulesMediaPlayer)
 
 # -- Print Install Paths from ECM ---------------------------------------------
