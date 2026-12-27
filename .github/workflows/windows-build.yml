@@ -21,6 +21,8 @@ concurrency:
 
 env:
   CRAFT_ROOT: C:\CraftRoot
+  SCCACHE_DIR: C:\sccache
+  SCCACHE_CACHE_SIZE: 4G
 
 jobs:
   build:
@@ -48,9 +50,16 @@ jobs:
             # The prebuilt packages used here are made with Visual Studio 2026, which is not the default answer.
             $pattern = '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'CraftBootstrap.py has changed: review the compiler selection.' }
-            [regex]::Replace($text, $pattern, '("msvc2026", "cl"),$1') | Set-Content $boot -NoNewline
+            $text = [regex]::Replace($text, $pattern, '("msvc2026", "cl"),$1')
+            # The usual address sends downloads to mirrors, and some of those do not answer.
+            $mirrors = 'https://files.kde.org/craft/Qt6/'
+            if (-not $text.Contains($mirrors)) { throw 'CraftBootstrap.py has changed: review the package address.' }
+            # The status display fails on long titles, and is of no use in a log.
+            $text.Replace($mirrors, 'https://cdn.files.kde.org/craft/Qt6/').Replace('venvPackages.append("rich")', 'pass') | Set-Content $boot -NoNewline
           } catch { "::error::$_"; exit 1 }
           $ErrorActionPreference = 'Continue'
+          python project/loya-image/fetch_prebuilt.py $env:CRAFT_ROOT 26.12 windows/cl/msvc2026/x86_64/RelWithDebInfo 2>&1 | Tee-Object C:\logs\0-download.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python $boot --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Tee-Object C:\logs\1-craft.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -113,11 +122,23 @@ jobs:
           Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
           Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
 
+      - name: Get the compiler cache of earlier runs
+        uses: actions/cache/restore@v6
+        with:
+          path: C:\sccache
+          key: sccache-${{ github.run_id }}
+          restore-keys: sccache-
+
       - name: Configure digiKam
         shell: pwsh
         run: |
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          choco install sccache -y --no-progress | Select-Object -Last 3
+          $sccache = (Get-Command sccache -ErrorAction SilentlyContinue).Source
+          if (-not $sccache) { $sccache = 'C:\ProgramData\chocolatey\bin\sccache.exe' }
           cmake -S $env:GITHUB_WORKSPACE -B C:\dk -G Ninja `
+            "-DCMAKE_C_COMPILER_LAUNCHER=$sccache" "-DCMAKE_CXX_COMPILER_LAUNCHER=$sccache" `
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DCMAKE_INSTALL_PREFIX=C:/dk-install" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" `
             -DBUILD_TESTING=OFF -DENABLE_GUI_TRANSLATIONS=ON -DENABLE_DBUS=OFF -DENABLE_KIO=OFF -DENABLE_APPSTYLES=ON `
             -DENABLE_GEOLOCATION=ON -DENABLE_MEDIAPLAYER=ON -DENABLE_NLSEARCH_LLAMACPP=ON `
@@ -126,11 +147,24 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Compile digiKam
+        id: compile
         shell: pwsh
         run: |
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          cmake --build C:\dk --target install 2>&1 | Tee-Object C:\logs\6-build.log
+          # Continue after an error, so that one run shows all of them.
+          cmake --build C:\dk -- -k 0 2>&1 | Tee-Object C:\logs\6-build.log
+          $result = $LASTEXITCODE
+          sccache --show-stats
+          if ($result) { exit $result }
+          cmake --install C:\dk 2>&1 | Tee-Object C:\logs\6-install.log | Select-Object -Last 5
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Keep the compiler cache for later runs
+        if: always() && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@v6
+        with:
+          path: C:\sccache
+          key: sccache-${{ github.run_id }}
 
       - name: Compile the separate plugins
         shell: pwsh
@@ -194,22 +228,29 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          # One annotation holds many lines, so that a failure can be read from the run page.
-          function Show-Lines($Kind, $Title, $Lines) {
-            $text = ($Lines -join "`n") -replace '\x1b\[[0-9;]*m', ''
-            if ($text.Length -gt 30000) { $text = $text.Substring($text.Length - 30000) }
-            $text = $text.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
-            "::${Kind} title=${Title}::${text}"
+          # One annotation holds 4 KB at most, so long text is split. The end is shown first.
+          function Show-Lines($Kind, $Title, $Lines, $Parts) {
+            $text = (($Lines -join "`n") -replace '\x1b\[[0-9;]*m', '').Replace("`r", '')
+            for ($i = 0; $i -lt $Parts -and $text.Length; $i++) {
+              $start = [Math]::Max(0, $text.Length - 3300)
+              $part = $text.Substring($start).Replace('%', '%25').Replace("`n", '%0A')
+              "::${Kind} title=${Title} $($i + 1)::${part}"
+              $text = $text.Substring(0, $start)
+            }
           }
           $configure = 'C:\logs\5-configure.log'
           if (Test-Path $configure) {
-            Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *(YES|NO)\b|will be compiled without' | ForEach-Object Line)
+            Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *(YES|NO)\b|will be compiled without' | ForEach-Object Line) 3
+          }
+          foreach ($name in '7-plugins', '8-package') {
+            if (Test-Path "C:\logs\$name.log") { Show-Lines notice $name (Get-Content "C:\logs\$name.log" -Tail 25) 1 }
           }
           if ('${{ job.status }}' -ne 'success') {
-            $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+            $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
             if ($last) {
-              Show-Lines error "$($last.Name) errors" (Select-String $last -Pattern 'error', 'FAILED:', 'fatal' | Select-Object -First 40 | ForEach-Object Line)
-              Show-Lines error "$($last.Name) end" (Get-Content $last -Tail 80)
+              $errors = Select-String $last -Pattern '\berror [A-Z]+\d+', '\): (fatal )?error', 'CMake Error', 'Error:', 'Failed to', 'Traceback', 'not found:' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(400, $_.Line.Length)) } | Select-Object -Unique -First 40
+              Show-Lines error "$($last.Name) errors" $errors 4
+              Show-Lines error "$($last.Name) end" (Get-Content $last -Tail 80) 4
             }
           }
 
