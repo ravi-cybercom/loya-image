@@ -27,6 +27,15 @@ OWN_CODERS = "dng exr gif hdr heic jp2 jpeg jxl ora pcx pdf png psd raw svg tga 
 # Qt plugins that are never loaded here. This application has no video, so multimedia is one of them.
 SKIPPED_PLUGINS = {"designer", "qmllint", "qmlls", "qmltooling", "kf6", "ktexteditor", "purpose", "multimedia"}
 
+# Without one of these, a part of the application does not work.
+REQUIRED = """
+plugins/platforms/qwindows.dll plugins/styles/breeze6.dll plugins/iconengines/qsvgicon.dll
+plugins/iconengines/KIconEnginePlugin.dll plugins/imageformats/qjpeg.dll plugins/tls/qschannelbackend.dll
+plugins/sqldrivers/qsqlite.dll plugins/sqldrivers/qsqlmysql.dll
+resources/icudtl.dat resources/qtwebengine_resources.pak translations/qtwebengine_locales/en-US.pak
+data/lensfun/version_2/timestamp.txt
+""".split()
+
 DATA = {
     "digikam": True, "showfoto": True, "kxmlgui5": True, "locale": True, "lensfun": True, "icons": True,
     "knotifications6": False, "solid": False, "applications": False, "kstyle": False, "kf6": False,
@@ -85,7 +94,7 @@ def main():
         found = False
 
         for root in reversed(trees):
-            for place in (root / "share" / name, root / "bin/data" / name):
+            for place in (root / "share" / name, root / "bin/data" / name, root / "ProgramData" / name):
                 if place.is_dir():
                     copy(place, bundle / "data" / name)
                     found = True
@@ -93,7 +102,15 @@ def main():
         if required and not found:
             errors.append(f"data folder not found: {name}")
 
-    need(["resources", "bin/resources"], "resources", [args.craft])
+    # Craft puts the files of the web engine next to the programs.
+
+    for pattern in ("*.pak", "icudtl.dat", "v8_context_snapshot.bin"):
+        for path in (args.craft / "bin").glob(pattern):
+            copy(path, bundle / "resources" / path.name)
+
+    if (args.craft / "resources").is_dir():
+        copy(args.craft / "resources", bundle / "resources")
+
     need(["translations", "bin/translations", "share/qt6/translations"], "translations", [args.craft])
     copy(VCPKG / "data/qt.conf", bundle / "qt.conf")
     copy(VCPKG / "data/opengl32sw.dll", bundle / "opengl32sw.dll")
@@ -114,6 +131,10 @@ def main():
                 for item in place.iterdir():
                     if item.is_dir() and item.name not in SKIPPED_PLUGINS:
                         copy(item, bundle / "plugins" / item.name)
+
+                for extra, target in (("kf6/sonnet", "kf6/sonnet"), ("kiconthemes6/iconengines", "iconengines")):
+                    if (place / extra).is_dir():
+                        copy(place / extra, bundle / "plugins" / target)
 
     # A debug library cannot be loaded on a computer without Visual Studio.
 
@@ -145,7 +166,7 @@ def main():
 
     # Libraries: follow the imports of every file until nothing new is needed
 
-    places = [r / d for r in trees for d in ("bin", "lib")] + magick
+    places = [r / d for r in trees for d in ("bin", "lib", "lib/mariadb")] + magick
     system = Path(r"C:\Windows\System32")
     runtime = ("msvcp", "vcruntime", "concrt", "vcomp", "vccorlib")
     available = {}
@@ -186,6 +207,7 @@ def main():
         for path in (args.craft / "bin").glob(pattern):
             copy(path, bundle / path.name)
 
+    errors += [f"file not found: {name}" for name in REQUIRED if not (bundle / name).is_file()]
     count, missing, delayed = check(bundle)
     print(f"{count} programs and libraries, {sum(f.stat().st_size for f in bundle.rglob('*') if f.is_file()) >> 20} MB")
 
