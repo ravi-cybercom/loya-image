@@ -35,16 +35,22 @@ jobs:
       - name: Install Craft
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\craft" | Out-Null
+          New-Item -ItemType Directory -Force C:\logs, "$env:RUNNER_TEMP\craft" | Out-Null
           $boot = "$env:RUNNER_TEMP\craft\CraftBootstrap.py"
-          Invoke-WebRequest https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py -OutFile $boot
-          # The prebuilt packages used here are made with Visual Studio 2026, which is not the default answer.
-          $text = Get-Content $boot -Raw
-          $old  = '("msvc2022", "cl"),' + "`n" + '            returnDefaultWithoutPrompt'
-          if (-not $text.Contains($old)) { throw 'CraftBootstrap.py has changed: review the compiler selection.' }
-          $text.Replace($old, $old.Replace('msvc2022', 'msvc2026')) | Set-Content $boot -NoNewline
-          New-Item -ItemType Directory -Force C:\logs | Out-Null
+          $ErrorActionPreference = 'Stop'
+          try {
+            $urls = 'https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py', 'https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py'
+            foreach ($url in $urls) {
+              try { Invoke-WebRequest $url -OutFile $boot; $text = Get-Content $boot -Raw } catch { "::warning::${url}: $_"; continue }
+              if ($text -match 'CraftBootstrap') { break }
+              "::warning::${url} did not return the script"
+            }
+            # The prebuilt packages used here are made with Visual Studio 2026, which is not the default answer.
+            $pattern = '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)'
+            if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'CraftBootstrap.py has changed: review the compiler selection.' }
+            [regex]::Replace($text, $pattern, '("msvc2026", "cl"),$1') | Set-Content $boot -NoNewline
+          } catch { "::error::$_"; exit 1 }
+          $ErrorActionPreference = 'Continue'
           python $boot --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Tee-Object C:\logs\1-craft.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -59,7 +65,7 @@ jobs:
             'libs/opencv/opencv', 'libs/exiv2', 'libs/lensfun', 'libs/ffmpeg', 'libs/x265', 'libs/libheif',
             'libs/libjxl', 'libs/tiff', 'libs/libpng', 'libs/libjpeg-turbo', 'libs/expat', 'libs/lcms2',
             'libs/libxslt', 'libs/libxml2', 'libs/openal-soft', 'libs/libass', 'libs/glib', 'libs/boost',
-            'libs/gettext', 'libs/pthreads', 'dev-utils/flexbison', 'dev-utils/nsis',
+            'libs/gettext', 'libs/pthreads', 'libs/libfftw', 'libs/webp', 'libs/openssl', 'libs/icu', 'dev-utils/flexbison', 'dev-utils/nsis',
             'kde/frameworks/extra-cmake-modules', 'kde/frameworks/tier1/breeze-icons',
             'kde/frameworks/tier1/kcalendarcore', 'kde/frameworks/tier1/kconfig',
             'kde/frameworks/tier1/kcoreaddons', 'kde/frameworks/tier1/ki18n',
