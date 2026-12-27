@@ -201,6 +201,11 @@ void MetaEngine::updateExiv2Language(const QStringList& langs)
 
     qputenv("LANGUAGE", langEnv.toUtf8());
 
+    // LC_MESSAGES does not exist in the Microsoft C library. It is only defined there by the header
+    // of GNU gettext, which is included when Exiv2 has translations.
+
+#ifdef LC_MESSAGES
+
     // Ensure LC_MESSAGES is not C or POSIX so GNU gettext respects the LANGUAGE environment variable.
     // Note: glibc gettext ignores LANGUAGE if LC_MESSAGES starts with "C" (including "C.UTF-8"),
     // so we attempt to initialize with a standard UTF-8 locale such as en_US.UTF-8. If unavailable
@@ -215,6 +220,8 @@ void MetaEngine::updateExiv2Language(const QStringList& langs)
             setlocale(LC_MESSAGES, "");
         }
     }
+
+#endif // LC_MESSAGES
 
 #ifdef EXV_ENABLE_NLS
 

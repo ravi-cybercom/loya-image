@@ -95,7 +95,12 @@ jobs:
 
       - name: Install the ImageMagick headers and libraries
         shell: pwsh
-        run: choco install imagemagick.app -y --no-progress --package-parameters "InstallDevelopmentHeaders=true" 2>&1 | Tee-Object C:\logs\3-imagemagick.log
+        run: |
+          # The runner already has ImageMagick, but without the headers: --force installs it again.
+          choco install imagemagick.app -y --force --no-progress --package-parameters "InstallDevelopmentHeaders=true" 2>&1 | Tee-Object C:\logs\3-imagemagick.log
+          $folder = (Get-ItemProperty HKLM:\SOFTWARE\ImageMagick\Current).BinPath
+          if (-not (Test-Path "$folder\include\Magick++.h")) { "::error::ImageMagick has no headers in $folder"; exit 1 }
+          "ImageMagick with headers: $folder"
 
       - name: Compile the libraries that have no prebuilt package
         shell: pwsh
@@ -201,6 +206,10 @@ jobs:
           Invoke-WebRequest https://files.kde.org/digikam/exiftool/exiftool.zip -OutFile "$env:RUNNER_TEMP\exiftool.zip"
           Expand-Archive "$env:RUNNER_TEMP\exiftool.zip" "$env:RUNNER_TEMP\exiftool"
           $magick = (Get-ChildItem 'C:\Program Files' -Directory -Filter 'ImageMagick*' | Select-Object -First 1).FullName
+          # These parts are also absent from the official Windows version.
+          $known = 'CCACHE', 'address book', 'GPhoto2', 'file metadata', 'desktop integration', 'Immich', 'flat scanners'
+          $absent = Select-String C:\logs\5-configure.log -Pattern 'will be compiled without' | ForEach-Object Line | Where-Object { $line = $_; -not ($known | Where-Object { $line -match $_ }) }
+          if ($absent) { "::error::Features that would be missing: $absent"; exit 1 }
           python -I project/loya-image/package_windows.py --install C:\dk-install --craft $env:CRAFT_ROOT --magick $magick --exiftool "$env:RUNNER_TEMP\exiftool" --bundle C:\bundle 2>&1 | Tee-Object C:\logs\8-package.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -234,7 +243,7 @@ jobs:
           }
           $configure = 'C:\logs\5-configure.log'
           if (Test-Path $configure) {
-            Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *(YES|NO)\b|will be compiled without' | ForEach-Object Line) 3
+            Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *NO\b|will be compiled without|CalendarCore|ImageMagick_|CMake Warning' | ForEach-Object Line) 3
           }
           foreach ($name in '7-plugins', '8-package') {
             if (Test-Path "C:\logs\$name.log") { Show-Lines notice $name (Get-Content "C:\logs\$name.log" -Tail 25) 1 }
