@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Compile digiKam for Windows with the prebuilt KDE and Qt packages made by KDE Craft.
-# Started by hand only (Actions tab), because a build takes a long time.
+# Started by hand (Actions tab), or by a push to a windows-build branch while the repository
+# is public. A push never starts it in a private repository, where it would use paid minutes.
 
 name: Windows build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "windows-build*"
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: windows-2025-vs2026
     timeout-minutes: 350
 
@@ -110,6 +115,16 @@ jobs:
       - name: Compare the plugins with the official 9.2.0
         shell: pwsh
         run: python project/loya-image/compare_plugins.py C:\dk-install | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Show the first errors
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($log in 'C:\configure.log', 'C:\build.log') {
+            if (Test-Path $log) {
+              Select-String -Path $log -Pattern 'error', 'FAILED' | Select-Object -First 8 | ForEach-Object { "::error::$($_.Line)" }
+            }
+          }
 
       - name: Keep the logs
         if: always()
