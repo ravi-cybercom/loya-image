@@ -93,17 +93,24 @@ jobs:
           craft @packages 2>&1 | Tee-Object C:\logs\2-packages.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      # A failure here does not stop the compilation, so that one run reports as much as possible.
+      # The installer is not built in that case.
       - name: Rebuild FFmpeg without the parts that may not be redistributed
+        id: ffmpeg
+        continue-on-error: true
+        timeout-minutes: 60
         shell: pwsh
         run: |
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           $recipe = Get-ChildItem "$env:CRAFT_ROOT\etc\blueprints" -Recurse -Filter ffmpeg.py | Where-Object { $_.FullName -match 'libs.ffmpeg.ffmpeg\.py$' } | Select-Object -First 1
           if (-not $recipe) { Write-Output '::error::FFmpeg recipe not found'; exit 1 }
           (Get-Content $recipe -Raw).Replace('"--enable-nonfree",', '') | Set-Content $recipe -NoNewline
-          craft --no-cache libs/ffmpeg 2>&1 | Tee-Object C:\logs\2-packages-ffmpeg.log
+          craft --install-deps libs/ffmpeg 2>&1 | Tee-Object C:\logs\2-packages-ffmpeg.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          craft --no-cache -i libs/ffmpeg 2>&1 | Tee-Object -Append C:\logs\2-packages-ffmpeg.log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $license = & "$env:CRAFT_ROOT\bin\ffmpeg.exe" -L 2>&1 | Out-String
-          if ($license -match 'nonfree|unredistributable' -or $license -notmatch 'General Public License') { Write-Output "::error::FFmpeg licence: $license"; exit 1 }
+          if ($license -match 'nonfree|unredistributable' -or $license -notmatch 'General Public License') { Write-Output "::error::FFmpeg licence: $($license -replace '\s+', ' ')"; exit 1 }
 
       - name: Install the ImageMagick headers and libraries
         shell: pwsh
@@ -117,9 +124,9 @@ jobs:
             $src = "$env:RUNNER_TEMP\$Name"
             git clone --quiet --depth 1 --branch $Tag $Url $src
             if ($LASTEXITCODE) { throw "Cannot get $Name" }
-            cmake -S $src -B "$src-build" -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_INSTALL_PREFIX=$env:CRAFT_ROOT" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" @Options
+            cmake -S $src -B "$src-build" -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_INSTALL_PREFIX=$env:CRAFT_ROOT" "-DCMAKE_PREFIX_PATH=$env:CRAFT_ROOT" @Options 2>&1 | Out-Host
             if ($LASTEXITCODE) { throw "Cannot configure $Name" }
-            cmake --build "$src-build" --target install
+            cmake --build "$src-build" --target install 2>&1 | Out-Host
             if ($LASTEXITCODE) { throw "Cannot build $Name" }
           }
           Start-Transcript C:\logs\4-libraries.log | Out-Null
@@ -205,6 +212,7 @@ jobs:
       - name: Collect the application with every dependency
         shell: pwsh
         run: |
+          if ('${{ steps.ffmpeg.outcome }}' -ne 'success') { '::error::FFmpeg was not rebuilt, so the application cannot be distributed'; exit 1 }
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           foreach ($app in 'digikam', 'showfoto') {
             mt.exe -nologo -manifest "C:\dk-install\bin\$app.exe.manifest" "-outputresource:C:\dk-install\bin\$app.exe;#1"
@@ -250,6 +258,9 @@ jobs:
           }
           foreach ($name in '7-plugins', '8-package') {
             if (Test-Path "C:\logs\$name.log") { Show-Lines notice $name (Get-Content "C:\logs\$name.log" -Tail 25) 1 }
+          }
+          if ('${{ steps.ffmpeg.outcome }}' -eq 'failure') {
+            Show-Lines warning 'FFmpeg end' (Get-Content C:\logs\2-packages-ffmpeg.log -Tail 60) 2
           }
           if ('${{ job.status }}' -ne 'success') {
             $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
