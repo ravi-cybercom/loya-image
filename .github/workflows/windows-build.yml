@@ -72,7 +72,7 @@ jobs:
         timeout-minutes: 45
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           $packages = @(
             'libs/qt6/qtbase', 'libs/qt6/qtsvg', 'libs/qt6/qtimageformats', 'libs/qt6/qtnetworkauth',
             'libs/qt6/qtwebengine', 'libs/qt6/qtmultimedia', 'libs/qt6/qtscxml', 'libs/qt6/qtspeech',
@@ -96,7 +96,7 @@ jobs:
       - name: Rebuild FFmpeg without the parts that may not be redistributed
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           $recipe = Get-ChildItem "$env:CRAFT_ROOT\etc\blueprints" -Recurse -Filter ffmpeg.py | Where-Object { $_.FullName -match 'libs.ffmpeg.ffmpeg\.py$' } | Select-Object -First 1
           if (-not $recipe) { Write-Output '::error::FFmpeg recipe not found'; exit 1 }
           (Get-Content $recipe -Raw).Replace('"--enable-nonfree",', '') | Set-Content $recipe -NoNewline
@@ -112,7 +112,7 @@ jobs:
       - name: Compile the libraries that have no prebuilt package
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           function Build-Library($Name, $Url, $Tag, [string[]] $Options) {
             $src = "$env:RUNNER_TEMP\$Name"
             git clone --quiet --depth 1 --branch $Tag $Url $src
@@ -138,7 +138,7 @@ jobs:
       - name: Configure digiKam
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           choco install sccache -y --no-progress | Select-Object -Last 3
           $sccache = (Get-Command sccache -ErrorAction SilentlyContinue).Source
           if (-not $sccache) { $sccache = 'C:\ProgramData\chocolatey\bin\sccache.exe' }
@@ -156,7 +156,7 @@ jobs:
         id: compile
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           # Continue after an error, so that one run shows all of them.
           cmake --build C:\dk -- -k 0 2>&1 | Tee-Object C:\logs\6-build.log
           $result = $LASTEXITCODE
@@ -175,7 +175,7 @@ jobs:
       - name: Compile the separate plugins
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           Start-Transcript C:\logs\7-plugins.log | Out-Null
           $failed = @()
           # Commits are fixed, so that a release can be built again from the same source.
@@ -205,7 +205,7 @@ jobs:
       - name: Collect the application with every dependency
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           foreach ($app in 'digikam', 'showfoto') {
             mt.exe -nologo -manifest "C:\dk-install\bin\$app.exe.manifest" "-outputresource:C:\dk-install\bin\$app.exe;#1"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -219,7 +219,7 @@ jobs:
       - name: Build the installer
         shell: pwsh
         run: |
-          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           $version = (Select-String C:\dk\core\app\utils\digikam_version.h -Pattern 'digikam_release_id\[\]\s*=\s*"([\d.]+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force C:\out | Out-Null
           $file = "digiKam-$version-Qt6-Win64.exe"
