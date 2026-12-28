@@ -25,7 +25,44 @@ env:
   SCCACHE_CACHE_SIZE: 4G
 
 jobs:
+  # KDE's prebuilt Qt can only use SQLite, and KDE has no MariaDB package for Windows.
+  # A separate job, so that a problem here shows in minutes and does not cost a full build.
+  mariadb:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+
+    steps:
+      - name: Compile the MariaDB client library
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch v3.4.12 https://github.com/mariadb-corporation/mariadb-connector-c.git C:\mc
+          $log = "$env:RUNNER_TEMP\mariadb.log"
+          & {
+            cmake -S C:\mc -B C:\mc-build -A x64 -DCMAKE_INSTALL_PREFIX=C:/mariadb -DWITH_UNIT_TESTS=OFF -DWITH_CURL=OFF -DWITH_SSL=SCHANNEL `
+              -DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC -DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC -DCLIENT_PLUGIN_DIALOG=STATIC `
+              -DCLIENT_PLUGIN_MYSQL_CLEAR_PASSWORD=STATIC -DCLIENT_PLUGIN_CLIENT_ED25519=STATIC
+            if (-not $LASTEXITCODE) { cmake --build C:\mc-build --config RelWithDebInfo --target install }
+          } 2>&1 | Tee-Object $log
+          if ($LASTEXITCODE) {
+            $text = Get-Content $log
+            $lines = @($text | Select-String 'CMake Error', 'error [A-Z]+\d+' -Context 0, 8 | Select-Object -First 8 | ForEach-Object { "$_" }) + @($text | Select-Object -Last 10)
+            $message = ($lines -join "`n")
+            $message = $message.Substring(0, [Math]::Min(3300, $message.Length)).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            "::error title=mariadb::$message"
+            exit 1
+          }
+          Copy-Item C:\mc\COPYING.LIB C:\mariadb
+
+      - name: Keep the library for the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: mariadb
+          path: C:\mariadb
+          retention-days: 7
+
   build:
+    needs: mariadb
     if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: windows-2025-vs2026
     timeout-minutes: 350
@@ -121,7 +158,13 @@ jobs:
           Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
           Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DCMAKE_Fortran_COMPILER=NOTFOUND', '-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
 
-      # KDE's prebuilt Qt can only use SQLite. A failure here is reported at the packaging step.
+      - name: Get the MariaDB client library
+        uses: actions/download-artifact@v8
+        with:
+          name: mariadb
+          path: C:\mariadb
+
+      # A failure here is reported at the packaging step.
       - name: Compile the MySQL and MariaDB database driver
         continue-on-error: true
         shell: pwsh
@@ -129,19 +172,9 @@ jobs:
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           Start-Transcript C:\logs\4-mysql.log | Out-Null
           $root = $env:CRAFT_ROOT.Replace('\', '/')
-          $src = "$env:RUNNER_TEMP\mariadb"
-          git clone --quiet --depth 1 --branch v3.4.12 https://github.com/mariadb-corporation/mariadb-connector-c.git $src
-          cmake -S $src -B "$src-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_INSTALL_PREFIX=$root" `
-            -DWITH_UNIT_TESTS=OFF -DWITH_CURL=OFF -DWITH_SSL=SCHANNEL -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
-            -DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC -DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC -DCLIENT_PLUGIN_DIALOG=STATIC `
-            -DCLIENT_PLUGIN_MYSQL_CLEAR_PASSWORD=STATIC -DCLIENT_PLUGIN_CLIENT_ED25519=STATIC 2>&1 | Out-Host
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build "$src-build" --target install 2>&1 | Out-Host
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $library = (Get-ChildItem $env:CRAFT_ROOT\lib -Recurse -Filter libmariadb.lib | Select-Object -First 1).FullName.Replace('\', '/')
-          $header = (Get-ChildItem $env:CRAFT_ROOT\include -Recurse -Filter mysql.h | Select-Object -First 1).DirectoryName.Replace('\', '/')
-          $dll = Get-ChildItem $env:CRAFT_ROOT\lib -Recurse -Filter libmariadb.dll | Select-Object -First 1
-          if ($dll) { Copy-Item $dll.FullName "$env:CRAFT_ROOT\bin" }
+          $library = (Get-ChildItem C:\mariadb -Recurse -Filter libmariadb.lib | Select-Object -First 1).FullName.Replace('\', '/')
+          $header = (Get-ChildItem C:\mariadb -Recurse -Filter mysql.h | Select-Object -First 1).DirectoryName.Replace('\', '/')
+          Copy-Item (Get-ChildItem C:\mariadb -Recurse -Filter libmariadb.dll | Select-Object -First 1).FullName "$env:CRAFT_ROOT\bin"
           $version = (Select-String "$env:CRAFT_ROOT\lib\cmake\Qt6Core\Qt6CoreConfigVersionImpl.cmake" -Pattern 'set\(PACKAGE_VERSION "([\d.]+)"').Matches[0].Groups[1].Value
           $src = "$env:RUNNER_TEMP\qtbase"
           git clone --quiet --depth 1 --branch "v$version" https://github.com/qt/qtbase.git $src
@@ -154,7 +187,34 @@ jobs:
           Copy-Item $driver.FullName "$env:CRAFT_ROOT\plugins\sqldrivers"
           "Driver built: $($driver.FullName)"
 
+      # When only the packaging has changed, the compiled application of an earlier run is used again.
+      # Everything that affects the compiled files is part of the key.
+      - name: Identify what will be compiled
+        id: source
+        shell: pwsh
+        run: |
+          $workflow = (Get-Content .github\workflows\windows-build.yml -Raw).Replace("`r", '')
+          $steps = foreach ($range in @('- name: Compile the libraries that', '- name: Get the MariaDB'), @('- name: Configure digiKam', '- name: Compare the plugins')) {
+            $from = $workflow.LastIndexOf("      $($range[0])"); $to = $workflow.LastIndexOf("      $($range[1])")
+            if ($from -lt 0 -or $to -le $from) { "::error::The workflow has changed: review this step"; exit 1 }
+            $workflow.Substring($from, $to - $from)
+          }
+          $parts = @(git ls-tree HEAD | Where-Object { $_ -notmatch "`t(\.github|project)$" }) + $steps
+          $parts += Get-Content "$env:CRAFT_ROOT\download\packages.id"
+          $parts += (Get-ItemProperty HKLM:\SOFTWARE\ImageMagick\Current).BinPath
+          $parts += (Get-ItemProperty HKLM:\SOFTWARE\ImageMagick\Current).Version
+          $bytes = [Text.Encoding]::UTF8.GetBytes($parts -join "`n")
+          "key=compiled-$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)))" | Tee-Object -Append $env:GITHUB_OUTPUT
+
+      - name: Get the compiled application of an earlier run
+        id: compiled
+        uses: actions/cache/restore@v6
+        with:
+          path: C:\dk-install
+          key: ${{ steps.source.outputs.key }}
+
       - name: Get the compiler cache of earlier runs
+        if: steps.compiled.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
         with:
           path: C:\sccache
@@ -162,6 +222,7 @@ jobs:
           restore-keys: sccache-
 
       - name: Configure digiKam
+        if: steps.compiled.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
@@ -180,16 +241,19 @@ jobs:
 
       - name: Compile digiKam
         id: compile
+        if: steps.compiled.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           # Continue after an error, so that one run shows all of them.
           cmake --build C:\dk -- -k 0 2>&1 | Tee-Object C:\logs\6-build.log
           $result = $LASTEXITCODE
-          sccache --show-stats
+          sccache --show-stats 2>&1 | Tee-Object C:\logs\6-cache.log
           if ($result) { exit $result }
           cmake --install C:\dk 2>&1 | Tee-Object C:\logs\6-install.log | Select-Object -Last 5
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The later steps need these two files after the build folder is gone.
+          Copy-Item C:\dk\core\app\utils\digikam_version.h, C:\logs\5-configure.log C:\dk-install
 
       - name: Keep the compiler cache for later runs
         if: always() && steps.compile.outcome != 'skipped'
@@ -199,6 +263,7 @@ jobs:
           key: sccache-${{ github.run_id }}
 
       - name: Compile the separate plugins
+        if: steps.compiled.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
@@ -222,15 +287,30 @@ jobs:
             if ($LASTEXITCODE) { $failed += $p[0] }
           }
           Stop-Transcript | Out-Null
+          Remove-Item -Recurse -Force C:\p
           if ($failed) { Write-Output "::error::Plugins that did not compile: $failed"; exit 1 }
 
       - name: Compare the plugins with the official 9.2.0
         shell: pwsh
         run: python project/loya-image/compare_plugins.py C:\dk-install | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
 
+      - name: Keep the compiled application for later runs
+        if: steps.compiled.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: C:\dk-install
+          key: ${{ steps.source.outputs.key }}
+
       - name: Collect the application with every dependency
         shell: pwsh
         run: |
+          # The build folder and the downloads take up most of the disk and are not needed any more.
+          "Free before: $((Get-PSDrive C).Free -shr 30) GB"
+          foreach ($folder in 'C:\dk', 'C:\sccache', "$env:CRAFT_ROOT\download") {
+            if (Test-Path $folder) { Remove-Item -Recurse -Force $folder -ErrorAction Continue }
+          }
+          "Free after: $((Get-PSDrive C).Free -shr 30) GB"
+          Copy-Item C:\dk-install\5-configure.log C:\logs
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
           foreach ($app in 'digikam', 'showfoto') {
             mt.exe -nologo -manifest "C:\dk-install\bin\$app.exe.manifest" "-outputresource:C:\dk-install\bin\$app.exe;#1"
@@ -250,7 +330,7 @@ jobs:
         shell: pwsh
         run: |
           . "$env:GITHUB_WORKSPACE\project\loya-image\craft_env.ps1"
-          $version = (Select-String C:\dk\core\app\utils\digikam_version.h -Pattern 'digikam_release_id\[\]\s*=\s*"([\d.]+)"').Matches[0].Groups[1].Value
+          $version = (Select-String C:\dk-install\digikam_version.h -Pattern 'digikam_release_id\[\]\s*=\s*"([\d.]+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force C:\out | Out-Null
           $file = "digiKam-$version-Qt6-Win64.exe"
           Set-Location "$env:GITHUB_WORKSPACE\project\bundles\vcpkg\installer"
@@ -278,8 +358,11 @@ jobs:
           if (Test-Path $configure) {
             Show-Lines notice 'Dependencies' (Select-String $configure -Pattern '\.\. *NO\b|will be compiled without|CalendarCore|ImageMagick_|CMake Warning' | ForEach-Object Line) 3
           }
-          foreach ($name in '4-mysql', '7-plugins', '8-package') {
-            if (Test-Path "C:\logs\$name.log") { Show-Lines notice $name (Get-Content "C:\logs\$name.log" -Tail 25) 1 }
+          foreach ($name in '4-mysql', '6-cache', '8-package') {
+            if (Test-Path "C:\logs\$name.log") {
+              $found = Select-String "C:\logs\$name.log" -Pattern 'CMake Error', '\berror [A-Z]+\d+' -Context 0, 6 | Select-Object -First 6 | ForEach-Object { "$_" }
+              Show-Lines notice $name (@($found) + @(Get-Content "C:\logs\$name.log" -Tail 25)) 2
+            }
           }
           if ('${{ job.status }}' -ne 'success') {
             $last = Get-ChildItem C:\logs\*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1

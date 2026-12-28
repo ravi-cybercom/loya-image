@@ -55,6 +55,11 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         sizes = list(pool.map(fetch, packages))
 
+    # Identifies this set of packages: a compiled digiKam can only be used again with the same set.
+
+    checksums = sorted(package["build"][0]["files"]["Binary"]["checksum"] for package in packages)
+    (Path(root) / "download/packages.id").write_text(hashlib.sha256("".join(checksums).encode()).hexdigest())
+
     print(f"{len(sizes)} packages, {sum(sizes) >> 20} MB, all checksums correct")
 
 
