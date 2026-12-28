@@ -156,6 +156,13 @@ jobs:
           # Same versions as project/bundles/3rdparty.
           Build-Library jasper https://github.com/jasper-software/jasper.git version-4.2.9 @('-DJAS_ENABLE_SHARED=ON', '-DJAS_ENABLE_LIBJPEG=ON', '-DJAS_ENABLE_LIBHEIF=OFF', '-DJAS_ENABLE_OPENGL=OFF', '-DJAS_LOCAL=OFF', '-DJAS_ENABLE_DOC=OFF', '-DJAS_ENABLE_LATEX=OFF', '-DJAS_ENABLE_PROGRAMS=OFF')
           Build-Library llamacpp https://github.com/ggml-org/llama.cpp.git v0.6.0 @('-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=OFF', '-DLLAMA_BUILD_SERVER=OFF', '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_COMMON=OFF', '-DLLAMA_CURL=OFF', '-DGGML_NATIVE=OFF', '-DBUILD_SHARED_LIBS=ON')
+          # KDE's libheif reads HEIC photos with FFmpeg, which may not be redistributed. This one uses libde265, as the
+          # official digiKam does, and replaces it. The version of libheif must stay the same as KDE's.
+          Build-Library libde265 https://github.com/strukturag/libde265.git v1.1.3 @('-DBUILD_SHARED_LIBS=ON', '-DENABLE_SDL=OFF', '-DENABLE_DECODER=OFF', '-DENABLE_ENCODER=OFF', '-DBUILD_TESTING=OFF')
+          $heif = (Select-String "$env:CRAFT_ROOT\lib\pkgconfig\libheif.pc" -Pattern '^Version: ([\d.]+)').Matches[0].Groups[1].Value
+          Build-Library libheif https://github.com/strukturag/libheif.git "v$heif" @('-DBUILD_SHARED_LIBS=ON', '-DENABLE_PLUGIN_LOADING=OFF', '-DWITH_LIBDE265=ON', '-DWITH_X265=ON', '-DCMAKE_REQUIRE_FIND_PACKAGE_LIBDE265=ON', '-DCMAKE_REQUIRE_FIND_PACKAGE_X265=ON',
+            '-DWITH_FFMPEG_DECODER=OFF', '-DWITH_X264=OFF', '-DWITH_OpenH264_DECODER=OFF', '-DWITH_AOM_DECODER=OFF', '-DWITH_AOM_ENCODER=OFF', '-DWITH_DAV1D=OFF', '-DWITH_SvtEnc=OFF', '-DWITH_RAV1E=OFF', '-DWITH_OpenJPEG_DECODER=OFF', '-DWITH_OpenJPEG_ENCODER=OFF', '-DWITH_OPENJPH_ENCODER=OFF',
+            '-DWITH_LIBSHARPYUV=OFF', '-DWITH_EXAMPLES=OFF', '-DWITH_GDK_PIXBUF=OFF', '-DBUILD_TESTING=OFF', '-DBUILD_DOCUMENTATION=OFF')
           Build-Library eigen https://gitlab.com/libeigen/eigen.git 3.4.0 @('-DCMAKE_Fortran_COMPILER=NOTFOUND', '-DEIGEN_BUILD_DOC=OFF', '-DBUILD_TESTING=OFF', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5')
 
       - name: Get the MariaDB client library
