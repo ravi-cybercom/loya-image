@@ -60,14 +60,6 @@ find_package(KF6 ${KF6_MIN_VERSION} QUIET
                                     CalendarCore           # For Calendar tool.
 )
 
-if(NOT KF6CalendarCore_FOUND)
-
-    # Not quiet, so that the reason is shown.
-
-    find_package(KF6CalendarCore ${KF6_MIN_VERSION} CONFIG)
-
-endif()
-
 set(HAVE_KCALENDAR_QDATETIME TRUE)
 
 if(ENABLE_AKONADICONTACTSUPPORT AND
